@@ -29,8 +29,12 @@ AMBIENTE_HOMOLOGACAO = 2
 # que a produção restrita aplica desde 20/10/2026 e com o qual recusa a DPS anterior (E1235).
 LEIAUTE_PUBLICADO = '1.01'
 LEIAUTE_NT009 = '1.01-nt009'
-LEIAUTES = (LEIAUTE_PUBLICADO, LEIAUTE_NT009)
-LEIAUTE_POR_AMBIENTE = {AMBIENTE_PRODUCAO: LEIAUTE_PUBLICADO, AMBIENTE_HOMOLOGACAO: LEIAUTE_NT009}
+# Versão 1.02 (NT 009 v1.02, pacote publicado em 08/12/2026): a DPS tem a mesma estrutura da NT 009, com
+# versao="1.02"; a nota gerada tem letras na chave. Na produção, os dois leiautes rodam em endpoints paralelos (a 1.02
+# no /v2); a produção restrita passou a exigir a 1.02 (E1235 com versao 1.01, conferido em 15/12/2026).
+LEIAUTE_V102 = '1.02'
+LEIAUTES = (LEIAUTE_PUBLICADO, LEIAUTE_NT009, LEIAUTE_V102)
+LEIAUTE_POR_AMBIENTE = {AMBIENTE_PRODUCAO: LEIAUTE_PUBLICADO, AMBIENTE_HOMOLOGACAO: LEIAUTE_V102}
 FINALIDADE_REGULAR = 0  # finNFSe: NFS-e regular (NT 009)
 DESTINATARIO_E_O_TOMADOR = 0  # indDest: o destinatário é o próprio tomador (NT 009)
 SERIE_MIN, SERIE_MAX = 1, 49999  # faixa oficial de "emissão com aplicativo próprio"
@@ -132,8 +136,13 @@ def _pessoa(parent, documento, nome, endereco, email, telefone):
 
 
 def leiaute_padrao(ambiente):
-    """Leiaute que o ambiente aplica hoje: NT 009 na produção restrita, o publicado na produção."""
+    """Leiaute que o ambiente aplica hoje: 1.02 na produção restrita, o publicado na produção."""
     return LEIAUTE_POR_AMBIENTE[int(ambiente)]
+
+
+def versao_do_leiaute(leiaute):
+    """Atributo ``versao`` dos XML (DPS e pedido de evento) no leiaute informado."""
+    return '1.02' if leiaute == LEIAUTE_V102 else VERSAO
 
 
 def _conferir_leiaute(leiaute):
@@ -150,7 +159,7 @@ def build_dps(request, *, emitente, serie, numero, ambiente, emitido_em, versao_
     passa para antes da descrição do serviço.
     """
     leiaute = _conferir_leiaute(leiaute or leiaute_padrao(ambiente))
-    nt009 = leiaute == LEIAUTE_NT009
+    nt009 = leiaute in (LEIAUTE_NT009, LEIAUTE_V102)
     if emitido_em.tzinfo is None:
         raise ValueError('emitido_em precisa de fuso horário')
     _check_scenario(request, emitente, serie, numero)
@@ -158,7 +167,7 @@ def build_dps(request, *, emitente, serie, numero, ambiente, emitido_em, versao_
     servico = request.servico
     tomador = request.tomador
 
-    root = etree.Element(f'{{{NS}}}DPS', nsmap={None: NS}, versao=VERSAO)
+    root = etree.Element(f'{{{NS}}}DPS', nsmap={None: NS}, versao=versao_do_leiaute(leiaute))
     inf = _sub(root, 'infDPS')
     inf.set('Id', dps_id(emitente.codigo_municipio, emitente.cnpj, serie, numero))
     _sub(inf, 'tpAmb', ambiente)
@@ -238,6 +247,8 @@ def carregar_schema(nome='DPS_v1.01.xsd', leiaute=LEIAUTE_PUBLICADO):
     A correção remove só esses dois caracteres; os arquivos em ``schemas/`` ficam iguais aos publicados. O
     pacote da NT 009 já traz o padrão corrigido e é carregado como veio.
     """
+    if leiaute == LEIAUTE_V102:
+        return etree.XMLSchema(etree.parse(str(SCHEMAS.parent / LEIAUTE_V102 / nome)))
     pasta = SCHEMAS.parent / _conferir_leiaute(leiaute)
     if leiaute == LEIAUTE_NT009:
         return etree.XMLSchema(etree.parse(str(pasta / nome)))
@@ -272,19 +283,24 @@ def validar_xml(xml, nome, documento, leiaute=LEIAUTE_PUBLICADO):
 
 
 def validar_dps(xml, leiaute=None):
-    """Valida a DPS contra o XSD oficial 1.01. Sem ``leiaute``, usa o que a própria DPS indica: com
-    ``finNFSe`` direto no ``infDPS``, o da NT 009; sem ele, o publicado."""
+    """Valida a DPS contra o XSD oficial. Sem ``leiaute``, usa o que a própria DPS indica: versao 1.02, a 1.02;
+    com ``finNFSe`` direto no ``infDPS``, o da NT 009; sem ele, o publicado."""
     if leiaute is None:
         try:
-            inf = etree.fromstring(xml).find(f'{{{NS}}}infDPS')
+            raiz = etree.fromstring(xml)
+            inf = raiz.find(f'{{{NS}}}infDPS')
         except etree.XMLSyntaxError:
-            inf = None
+            raiz = inf = None
         nt009 = inf is not None and inf.find(f'{{{NS}}}finNFSe') is not None
-        leiaute = LEIAUTE_NT009 if nt009 else LEIAUTE_PUBLICADO
-    return validar_xml(xml, 'DPS_v1.01.xsd', 'DPS', leiaute)
+        if raiz is not None and raiz.get('versao') == '1.02':
+            leiaute = LEIAUTE_V102
+        else:
+            leiaute = LEIAUTE_NT009 if nt009 else LEIAUTE_PUBLICADO
+    nome = 'DPS_v1.02.xsd' if leiaute == LEIAUTE_V102 else 'DPS_v1.01.xsd'
+    return validar_xml(xml, nome, 'DPS', leiaute)
 
 
 __all__ = [
-    'LEIAUTE_NT009', 'LEIAUTE_PUBLICADO', 'LEIAUTES', 'NS', 'VERSAO', 'Emitente', 'build_dps', 'carregar_schema',
-    'dps_id', 'leiaute_padrao', 'validar_dps', 'validar_xml',
+    'LEIAUTE_NT009', 'LEIAUTE_PUBLICADO', 'LEIAUTE_V102', 'LEIAUTES', 'NS', 'VERSAO', 'Emitente', 'build_dps',
+    'carregar_schema', 'dps_id', 'leiaute_padrao', 'validar_dps', 'validar_xml', 'versao_do_leiaute',
 ]

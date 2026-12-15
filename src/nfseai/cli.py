@@ -217,7 +217,7 @@ def build_parser():
     _add_sefin_fiscal_args(config)
     config.add_argument('--serie', type=int,
                         help='caminho A: série da DPS (1 a 49999), uma que nenhum outro sistema da empresa use')
-    config.add_argument('--leiaute', choices=['1.01', '1.01-nt009', 'padrao'],
+    config.add_argument('--leiaute', choices=['1.01', '1.01-nt009', '1.02', 'padrao'],
                         help='caminho A: força o leiaute da DPS (virada da NT 009); "padrao" volta ao do ambiente')
 
     add('doctor', 'confere a instalação, as permissões e o acesso ao portal')

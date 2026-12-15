@@ -126,7 +126,7 @@ def test_status_mostra_o_caminho_a_e_o_que_falta(conectada, capsys):
     assert data['caminho'] == 'sefin'
     assert data['certificado']['cnpj'] == EMITTER
     assert data['ambiente'] == 'producao-restrita'
-    assert data['leiaute'] == '1.01-nt009'
+    assert data['leiaute'] == '1.02'
     assert data['perfil_fiscal']['faltando'] == ['codigo_tributacao_nacional', 'descricao', 'tributos_aproximados']
 
 
@@ -148,7 +148,7 @@ def test_configurar_troca_a_serie_e_o_leiaute(conectada, capsys):
 
     code, data, _ = run(capsys, 'configurar', '--empresa', 'empresa-a', '--leiaute', 'padrao', *FISCAL)
     assert code == 0
-    assert data['caminho_a'] == {'serie': 100, 'leiaute': '1.01-nt009'}
+    assert data['caminho_a'] == {'serie': 100, 'leiaute': '1.02'}
     assert data['perfil_fiscal']['completo'] is True
 
 

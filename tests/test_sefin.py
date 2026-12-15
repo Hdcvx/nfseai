@@ -304,6 +304,46 @@ def test_cancelamento_envia_pedido_assinado_e_confere_o_evento(client, sefin, ce
     assert result.situacao_apos == 'NFS-e cancelada'
 
 
+def test_cancelamento_de_nota_1_02_vai_ao_endpoint_v2_com_pedido_1_02(client, sefin, certificado):
+    """Nota com letras na chave (NT 009 v1.02): consulta e evento no endpoint v2, pedido versao 1.02 no XSD 1.02."""
+    from nfseai.assinatura import assinar
+    from nfseai.dps import build_dps
+
+    v2 = 'https://sefin.nfse.gov.br/v2'
+    sefin.base_url_v2 = v2
+    chave = CHAVE[:40] + '00001AB3C' + CHAVE[-1]
+    dps = assinar(build_dps(pedido(), emitente=EMITENTE, serie=1, numero=7, ambiente=2, emitido_em=QUANDO),
+                  certificado)
+    estado = {'cancelada': False}
+    sefin.on('GET', f'{v2}/nfse/{chave}', SefinResponse(200, {'nfseXmlGZipB64': gzip_b64(nfse_de(dps, chave=chave))}))
+    sefin.on('GET', f'{v2}/nfse/{chave}/eventos/101101/1',
+             lambda _: SefinResponse(200, {'eventos': ['x']}) if estado['cancelada'] else SefinResponse(404, {}))
+
+    def receber(payload):
+        estado['cancelada'] = True
+        return SefinResponse(201, {'eventoXmlGZipB64': gzip_b64(b'<evento/>')})
+
+    sefin.on('POST', f'{v2}/nfse/{chave}/eventos', receber)
+    result = client.cancelamento.cancel(chave, motivo='1', justificativa='Erro na emissão: valor do serviço.',
+                                        confirm=True)
+    [(_, caminho, payload)] = sefin.posts()
+    assert caminho == f'{v2}/nfse/{chave}/eventos'
+    pedido_xml = ungzip(payload['pedidoRegistroEventoXmlGZipB64'])
+    validar_pedido_evento(pedido_xml, v102=True)
+    raiz = etree.fromstring(pedido_xml)
+    assert raiz.get('versao') == '1.02'
+    assert raiz.find('n:infPedReg', N).get('Id') == f'PRE{chave}101101'
+    assert result.sucesso is True
+
+
+def test_pedido_1_02_nao_passa_no_xsd_1_01():
+    from nfseai.dps import carregar_schema
+
+    assert carregar_schema('pedRegEvento_v1.02.xsd', '1.02') is not None
+    with pytest.raises(NfseValidationError):
+        validar_pedido_evento(b'<pedRegEvento xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.02"/>')
+
+
 def test_cancelamento_recusa_justificativa_curta(client, sefin):
     with pytest.raises(NfseValidationError, match='15 a 255'):
         client.cancelamento.cancel(CHAVE, motivo='2', justificativa='curta', confirm=True)
@@ -381,7 +421,9 @@ def test_chave_com_letras_consulta_no_endpoint_v2_da_producao(certificado, tmp_p
     for chave in (alfa, CHAVE):
         with pytest.raises(NfseHttpError):
             notas.get(chave)
-    assert urls == [f'https://sefin.nfse.gov.br/v2/nfse/{alfa}', f'https://sefin.nfse.gov.br/SefinNacional/nfse/{CHAVE}']
+    # chave só com números: endpoint atual e, se não achar, o v2 (a chave 1.02 pode sair sem letras por acaso)
+    assert urls == [f'https://sefin.nfse.gov.br/v2/nfse/{alfa}', f'https://sefin.nfse.gov.br/SefinNacional/nfse/{CHAVE}',
+                    f'https://sefin.nfse.gov.br/v2/nfse/{CHAVE}']
     restrita = sessao_simulada(handler, tmp_path)
     assert restrita.base_url_v2 is None  # na produção restrita o endpoint atual já é o da 1.02
 
@@ -441,3 +483,28 @@ def test_consulta_da_dps_usa_os_42_numeros_sem_o_prefixo(client, sefin):
     sefin.on('GET', f'/dps/{dps[3:]}', SefinResponse(200, {'chaveAcesso': CHAVE}))
     assert client.notas.chave_da_dps(dps) == CHAVE
     assert client.notas.chave_da_dps(dps[3:]) == CHAVE
+
+
+def test_dps_1_02_valida_no_xsd_1_02_e_vai_ao_endpoint_v2(certificado, tmp_path):
+    import httpx
+
+    from nfseai.dps import LEIAUTE_V102, build_dps, validar_dps
+    from nfseai.sefin import SefinClient, SefinSession
+
+    xml = build_dps(pedido(), emitente=EMITENTE, serie=1, numero=7, ambiente=2, emitido_em=QUANDO, leiaute=LEIAUTE_V102)
+    assert etree.fromstring(xml).get('versao') == '1.02'
+    assert validar_dps(xml) is True  # detecta a 1.02 pela versao
+
+    urls = []
+
+    def handler(request):
+        urls.append(str(request.url))
+        return httpx.Response(400, json={'erros': [{'Codigo': 'E0001', 'Descricao': 'teste'}]})
+
+    http = httpx.Client(base_url='https://sefin.nfse.gov.br/SefinNacional', transport=httpx.MockTransport(handler))
+    session = SefinSession(None, 'producao', pasta_privada=tmp_path, http_client=http, min_interval=0)
+    client = SefinClient(session, certificado, EMITENTE, numerador=lambda _r: (1, 8), ambiente=1, leiaute=LEIAUTE_V102,
+                         relogio=lambda: QUANDO)
+    with pytest.raises(EmissionRejectedError):
+        client.emissao.emit(client.emissao.prepare(pedido()), confirm=True)
+    assert urls[0] == 'https://sefin.nfse.gov.br/v2/nfse'

@@ -16,6 +16,7 @@ Documentação técnica oficial, publicada em `gov.br/nfse` (Documentação Atua
 | Documento | Versão | Uso aqui |
 |---|---|---|
 | Esquemas XSD (`esquemas-xsd-v1.01-20260209.zip`) | 1.01 | DPS, NFS-e, pedido de registro de evento; copiados em `src/nfseai/schemas/1.01/` |
+| Esquemas XSD (`esquemas-xsd-v1.02-20261208.zip`, documentação atual do gov.br/nfse) | 1.02 | DPS, NFS-e, evento e pedido de registro de evento, sem alterações; copiados em `src/nfseai/schemas/1.02/` |
 | Anexo I, leiaute e regras de negócio da DPS e da NFS-e | 1.01 (09/02/2026) | campos, faixas de série, códigos de rejeição |
 | Anexo II, leiaute e regras dos eventos | 1.01 (22/01/2026) | cancelamento (evento 101101) |
 | Manual dos Contribuintes, APIs do Emissor Público Nacional | 1.0 (17/03/2025) | rotas da Sefin Nacional |
@@ -166,6 +167,13 @@ sem retenção na produção. Para testar, informe a retenção que o ambiente e
   `Store.save_sefin_options(empresa, leiaute=...)`) força um deles para a virada. Na DPS da NT 009 entram `finNFSe` = 0 (nota regular) depois de `tpEmit`
   e `indDest` = 0 (o destinatário é o tomador) depois de `toma`, e o `cNBS` passa para antes da descrição. O grupo IBS/CBS continua
   opcional e não é informado. Os eventos (cancelamento) não mudaram entre os pacotes.
+- **Versão 1.02 (NT 009 v1.02, 08/12/2026).** A chave de acesso passa a ter 4 caracteres aleatórios (com letras)
+  antes do dígito verificador, depois da série da DPS. Na produção os leiautes 1.01 e 1.02 rodam em endpoints
+  paralelos (`/SefinNacional` e `/v2`); o antigo recusa chave com letras (E2406). A produção restrita exige a 1.02
+  desde dezembro (E1235 com `versao="1.01"`). A DPS 1.02 é a da NT 009 com `versao="1.02"`; o pedido de
+  cancelamento tem a mesma estrutura da 1.01, com `versao="1.02"`. **Validado** na produção restrita em
+  15/12/2026 (emissão e cancelamento); na produção, a consulta pela chave no `/v2` foi conferida e o cancelamento
+  pelo `/v2` segue o Swagger, ainda sem execução real.
 - **Declaração UTF-8.** A Sefin recusa o XML sem `<?xml version="1.0" encoding="UTF-8"?>` (E1229).
 - **IRRF retido pelo tomador.** `configurar --aliquota-irrf 1,5` grava a alíquota; a emissão calcula o valor
   truncando nos centavos (R$ 1.234,50 x 1,5% = 18,5175 -> R$ 18,51) e

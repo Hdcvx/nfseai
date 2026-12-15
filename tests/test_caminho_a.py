@@ -194,12 +194,12 @@ def test_irrf_calculado_pelo_percentual_e_arredondado_para_baixo(store, pfx):
 
 
 def test_leiaute_da_empresa_segue_o_ambiente_e_pode_ser_forcado(store, pfx):
-    from nfseai.dps import LEIAUTE_NT009, LEIAUTE_PUBLICADO
+    from nfseai.dps import LEIAUTE_PUBLICADO, LEIAUTE_V102
     from nfseai.sefin import SefinClient
 
     conectar(store, pfx)
     with SefinClient.from_profile('empresa-a', store=store) as client:
-        assert client.leiaute == LEIAUTE_NT009
+        assert client.leiaute == LEIAUTE_V102  # a produção restrita exige a 1.02 desde 12/2026
     store.save_sefin_options('empresa-a', leiaute=LEIAUTE_PUBLICADO)
     with SefinClient.from_profile('empresa-a', store=store) as client:
         assert client.leiaute == LEIAUTE_PUBLICADO

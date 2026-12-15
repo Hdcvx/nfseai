@@ -22,7 +22,7 @@ from lxml import etree
 
 from .assinatura import assinar
 from .config import only_digits
-from .dps import NS, VERSAO, build_dps, dps_id, leiaute_padrao, validar_xml
+from .dps import LEIAUTE_V102, NS, build_dps, dps_id, leiaute_padrao, validar_xml, versao_do_leiaute
 from .errors import (
     CancellationNotAllowed,
     ConfirmationRequired,
@@ -109,7 +109,7 @@ DICAS_REJEICAO = {
     ),
     'E1235': (
         'E1235: a DPS não segue o leiaute que o ambiente aplica (virada da NT 009). Veja o leiaute em '
-        '`nfseai status` e troque com `nfseai configurar --leiaute 1.01-nt009` (ou `--leiaute 1.01`).'
+        '`nfseai status` e troque com `nfseai configurar --leiaute 1.02` (ou `1.01-nt009`, `1.01`).'
     ),
 }
 
@@ -198,6 +198,7 @@ class NotaSefin:
     valor_liquido: Decimal | None
     cancelada: bool = False
     xml: bytes = field(default=b'', repr=False)
+    versao: str = ''  # atributo versao da NFS-e: '1.02' na nota do leiaute novo (NT 009 v1.02)
 
     @property
     def situacao(self):
@@ -230,27 +231,37 @@ def ler_nfse(xml, *, cancelada=False):
         valor_liquido=Decimal(liquido) if liquido else None,
         cancelada=cancelada,
         xml=xml,
+        versao=raiz.get('versao') or '',
     )
 
 
 # --------------------------------------------------------------------------- partes
-def rota_da_chave(session, chave_acesso, caminho):
-    """Caminho da consulta pela chave. Chave com letras é de nota 1.02 (NT 009, item 2.17): na produção vai para o
-    endpoint v2 (URL absoluta); sem letras, ou sem endpoint v2 no ambiente, segue no endpoint da sessão."""
+def chave_1_02(chave_acesso):
+    """Chave com letra = nota do leiaute 1.02 (NT 009 v1.02, item 2.17)."""
+    return any(c.isalpha() for c in chave_acesso or '')
+
+
+def rota(session, caminho, v102):
+    """Caminho no endpoint certo: na produção, o que é do leiaute 1.02 vai ao endpoint v2 (URL absoluta); o resto, e
+    tudo no ambiente sem endpoint v2, segue no endpoint da sessão."""
     v2 = getattr(session, 'base_url_v2', None)
-    if v2 and any(c.isalpha() for c in chave_acesso or ''):
-        return f'{v2}{caminho}'
-    return caminho
+    return f'{v2}{caminho}' if v2 and v102 else caminho
+
+
+def rota_da_chave(session, chave_acesso, caminho):
+    """Caminho da consulta pela chave. Chave com letras é de nota 1.02 (NT 009, item 2.17)."""
+    return rota(session, caminho, chave_1_02(chave_acesso))
 
 
 class NotasSefin:
     def __init__(self, session):
         self._session = session
 
-    def cancelada(self, chave_acesso):
+    def cancelada(self, chave_acesso, v102=None):
         # Rota conferida no Swagger: /nfse/{chave}/eventos/{tipoEvento}/{numSeqEvento}; o cancelamento é o 1º.
+        v102 = chave_1_02(chave_acesso) if v102 is None else v102
         response = self._session.get(
-            rota_da_chave(self._session, chave_acesso, f'/nfse/{chave_acesso}/eventos/{EVENTO_CANCELAMENTO}/1'))
+            rota(self._session, f'/nfse/{chave_acesso}/eventos/{EVENTO_CANCELAMENTO}/1', v102))
         if response.status_code == 404:
             return False
         if response.status_code == 200:
@@ -265,14 +276,20 @@ class NotasSefin:
         if not CHAVE_RE.fullmatch(chave_acesso or ''):
             raise NfseValidationError('chave de acesso deve ter 50 posições (números e letras maiúsculas)',
                                       ['chave inválida'])
-        response = self._session.get(rota_da_chave(self._session, chave_acesso, f'/nfse/{chave_acesso}'))
+        v102 = chave_1_02(chave_acesso)
+        response = self._session.get(rota(self._session, f'/nfse/{chave_acesso}', v102))
+        if response.status_code == 404 and not v102 and getattr(self._session, 'base_url_v2', None):
+            # A chave 1.02 pode, por acaso, sair só com números (4 caracteres aleatórios): tenta o endpoint v2.
+            outra = self._session.get(rota(self._session, f'/nfse/{chave_acesso}', True))
+            if outra.status_code == 200:
+                response, v102 = outra, True
         if response.status_code != 200 or not response.data.get(CAMPOS['nfse']):
             raise NfseHttpError(
                 f'a Sefin não devolveu a nota {chave_acesso} (HTTP {response.status_code}): '
                 f'{"; ".join(_erros(response.data))}',
                 status_code=response.status_code, method='GET', url=f'/nfse/{chave_acesso}',
             )
-        nota = ler_nfse(ungzip_b64(response.data[CAMPOS['nfse']]), cancelada=self.cancelada(chave_acesso))
+        nota = ler_nfse(ungzip_b64(response.data[CAMPOS['nfse']]), cancelada=self.cancelada(chave_acesso, v102))
         if nota.chave_acesso != chave_acesso:
             raise NfseValidationError('a Sefin devolveu uma nota diferente da solicitada', ['chave'])
         return nota
@@ -281,14 +298,14 @@ class NotasSefin:
         """XML oficial da NFS-e (no caminho A não há captcha)."""
         return self.get(chave_acesso).xml
 
-    def chave_da_dps(self, id_dps):
+    def chave_da_dps(self, id_dps, v102=False):
         """Chave da NFS-e gerada a partir de uma DPS, ou None se a Sefin não tem nota para ela.
 
         A rota recebe os 42 números do identificador, sem o prefixo ``DPS`` (com ele, a Sefin responde E2400).
         """
         id_dps = (id_dps or '').strip()
         id_dps = id_dps[3:] if id_dps.upper().startswith('DPS') else id_dps
-        response = self._session.get(f'/dps/{id_dps}')
+        response = self._session.get(rota(self._session, f'/dps/{id_dps}', v102))
         if response.status_code == 200 and response.data.get(CAMPOS['chave']):
             return response.data[CAMPOS['chave']]
         if response.status_code == 404:
@@ -384,7 +401,7 @@ class EmissaoSefin:
 
     def _recuperar(self, id_dps, request, causa):
         try:
-            chave = self._c.notas.chave_da_dps(id_dps)
+            chave = self._c.notas.chave_da_dps(id_dps, v102=self._c.leiaute == LEIAUTE_V102)
         except NfseHttpError:
             chave = None
         if not chave:
@@ -410,7 +427,8 @@ class EmissaoSefin:
         id_dps = dps_id(self._c.emitente.codigo_municipio, self._c.emitente.cnpj, serie, numero)
         xml = self._montar(request, serie, numero)
         try:
-            response = self._c.session.post('/nfse', {CAMPOS['dps']: gzip_b64(xml)})
+            response = self._c.session.post(rota(self._c.session, '/nfse', self._c.leiaute == LEIAUTE_V102),
+                                            {CAMPOS['dps']: gzip_b64(xml)})
         except NfseHttpError as exc:
             return self._recuperar(id_dps, request, exc)
         if response.status_code in (200, 201) and response.data.get(CAMPOS['nfse']):
@@ -441,8 +459,11 @@ class CancelamentoSefin:
             form_action=f'/nfse/{chave_acesso}/eventos', fields={}, motivos=dict(MOTIVOS_CANCELAMENTO),
         )
 
-    def _pedido(self, chave_acesso, motivo, justificativa):
-        raiz = etree.Element(f'{{{NS}}}pedRegEvento', nsmap={None: NS}, versao=VERSAO)
+    def _pedido(self, chave_acesso, motivo, justificativa, v102):
+        # Nota 1.02 (NT 009 v1.02): o pedido leva versao 1.02 e segue o XSD 1.02; a estrutura do pedido de
+        # cancelamento é a mesma da 1.01.
+        raiz = etree.Element(f'{{{NS}}}pedRegEvento', nsmap={None: NS},
+                             versao=versao_do_leiaute(LEIAUTE_V102 if v102 else None))
         inf = etree.SubElement(raiz, f'{{{NS}}}infPedReg', Id=f'PRE{chave_acesso}{EVENTO_CANCELAMENTO}')
         valores = (
             ('tpAmb', self._c.tipo_ambiente),
@@ -458,7 +479,7 @@ class CancelamentoSefin:
         etree.SubElement(evento, f'{{{NS}}}cMotivo').text = str(motivo)
         etree.SubElement(evento, f'{{{NS}}}xMotivo').text = justificativa
         xml = assinar(etree.tostring(raiz, encoding='utf-8'), self._c.certificado, no='infPedReg')
-        validar_pedido_evento(xml)
+        validar_pedido_evento(xml, v102=v102)
         return xml
 
     def cancel(self, chave_acesso, *, motivo, justificativa, confirm=False, permitir_analise_fiscal=False):
@@ -471,9 +492,13 @@ class CancelamentoSefin:
         if str(motivo) not in MOTIVOS_CANCELAMENTO:
             raise NfseValidationError(f'motivo inválido; opções: {MOTIVOS_CANCELAMENTO}', ['motivo'])
         self._c.certificado.conferir(self._c.emitente.cnpj, agora=self._c.agora())
-        self.preview(chave_acesso)
-        pedido = self._pedido(chave_acesso, motivo, justificativa)
-        response = self._c.session.post(f'/nfse/{chave_acesso}/eventos', {CAMPOS['pedido_evento']: gzip_b64(pedido)})
+        atual = self._c.notas.get(chave_acesso)
+        if atual.cancelada:
+            raise CancellationNotAllowed(f'a nota {chave_acesso} já está cancelada')
+        v102 = atual.versao == '1.02' or chave_1_02(chave_acesso)
+        pedido = self._pedido(chave_acesso, motivo, justificativa, v102)
+        response = self._c.session.post(rota(self._c.session, f'/nfse/{chave_acesso}/eventos', v102),
+                                        {CAMPOS['pedido_evento']: gzip_b64(pedido)})
         if response.status_code not in (200, 201):
             erros = _erros(response.data)
             raise NfseValidationError(
@@ -492,8 +517,10 @@ class CancelamentoSefin:
         )
 
 
-def validar_pedido_evento(xml):
-    """Valida o pedido de registro de evento contra o XSD oficial 1.01."""
+def validar_pedido_evento(xml, *, v102=False):
+    """Valida o pedido de registro de evento contra o XSD oficial 1.01, ou 1.02 para nota com chave com letras."""
+    if v102:
+        return validar_xml(xml, 'pedRegEvento_v1.02.xsd', 'pedido de registro de evento', LEIAUTE_V102)
     return validar_xml(xml, 'pedRegEvento_v1.01.xsd', 'pedido de registro de evento')
 
 
