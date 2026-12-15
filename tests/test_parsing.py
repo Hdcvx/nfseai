@@ -101,3 +101,18 @@ def test_validation_errors():
         '<span class="field-validation-error">CPF inválido</span>'
     )
     assert parse_validation_errors(html) == ['CPF inválido', 'Informe o tomador.']
+
+
+def test_chave_re_aceita_letras_da_nt009_e_prefixo_do_id():
+    from nfseai.parsing import CHAVE_RE
+
+    numerica = '4199999' + '22' + '11222333000181' + '0000000000027' + '2612' + '123456789' + '7'
+    alfa = numerica[:40] + '00001AB3C' + numerica[-1]
+    for chave in (numerica, alfa):
+        assert CHAVE_RE.fullmatch(chave)
+        assert CHAVE_RE.search(f'Chave de acesso: {chave} fim').group(1) == chave
+        assert CHAVE_RE.search(f'/Notas/Visualizar/Index/{chave}').group(1) == chave
+        assert CHAVE_RE.search(f'Id="NFS{chave}"').group(1) == chave
+    assert not CHAVE_RE.fullmatch(alfa.lower())
+    assert not CHAVE_RE.search('X' + alfa)
+    assert not CHAVE_RE.search(alfa + '9')

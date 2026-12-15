@@ -18,6 +18,10 @@ Todas as versões publicadas do nfseai. O formato segue o [versionamento semânt
   biblioteca Python. As recusas E0014 (série e número já usados) e E1235 (leiaute diferente do que o ambiente
   aplica) trazem na mensagem o que fazer, e a exceção ganha `dicas`; a lista `errors` continua com o texto da
   Sefin. A documentação traz um roteiro de ida para a produção.
+- Chave de acesso com letras (NT 009 v1.02, item 2.17, em produção desde 08/12/2026): as 9 posições antes do dígito
+  verificador passam a ser a série da DPS mais 4 caracteres que podem ter letras. A consulta por chave (`nota`,
+  `xml`, cancelamento) e a leitura das páginas do portal aceitam o formato novo; antes, uma chave com letras era
+  recusada como inválida antes de consultar.
 - O caminho B (portal) não mudou. `status` e `empresas` passam a informar o `caminho` de cada empresa.
 
 ## 0.1.1 (2026-11-10)

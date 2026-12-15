@@ -191,9 +191,10 @@ class Notas:
             cursor = window_end + timedelta(days=1)
 
     def get(self, chave_acesso):
-        """Detalhe de uma NFS-e pela chave de acesso de 50 dígitos."""
+        """Detalhe de uma NFS-e pela chave de acesso de 50 posições."""
         if not CHAVE_RE.fullmatch(chave_acesso or ''):
-            raise NfseValidationError('chave de acesso deve ter 50 dígitos', ['chave inválida'])
+            raise NfseValidationError('chave de acesso deve ter 50 posições (números e letras maiúsculas)',
+                                      ['chave inválida'])
         response = self._session.get(f'{APP_PATH}/Notas/Visualizar/Index/{chave_acesso}')
         nota = parse_nota_detalhe(response.text)
         if nota.chave_acesso != chave_acesso:

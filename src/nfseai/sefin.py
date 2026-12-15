@@ -243,9 +243,10 @@ class NotasSefin:
         )
 
     def get(self, chave_acesso):
-        """NFS-e pela chave de acesso de 50 dígitos, com o XML oficial."""
+        """NFS-e pela chave de acesso de 50 posições, com o XML oficial."""
         if not CHAVE_RE.fullmatch(chave_acesso or ''):
-            raise NfseValidationError('chave de acesso deve ter 50 dígitos', ['chave inválida'])
+            raise NfseValidationError('chave de acesso deve ter 50 posições (números e letras maiúsculas)',
+                                      ['chave inválida'])
         response = self._session.get(f'/nfse/{chave_acesso}')
         if response.status_code != 200 or not response.data.get(CAMPOS['nfse']):
             raise NfseHttpError(

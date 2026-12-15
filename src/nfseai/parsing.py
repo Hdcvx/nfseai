@@ -7,7 +7,10 @@ from .errors import NfseAuthError, PortalChangedError
 from .models import CancelPreview, NotaDetalhe, NotaResumo, NotasPage, Rascunho
 from .values import clean, parse_money
 
-CHAVE_RE = re.compile(r'(?<!\d)(\d{50})(?!\d)')
+# Chave de acesso da NFS-e: 50 posições. Desde a NT 009 v1.02 (item 2.17, produção em 08/12/2026) as 9 posições
+# antes do dígito verificador são a série da DPS mais 4 caracteres que podem ter letras (0-9 e A-Z). O Id do XML
+# leva o prefixo 'NFS' colado na chave.
+CHAVE_RE = re.compile(r'(?:(?<=NFS)|(?<![0-9A-Za-z]))([0-9A-Z]{50})(?![0-9A-Za-z])')
 
 
 def soup_of(html):

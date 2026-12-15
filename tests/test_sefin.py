@@ -238,6 +238,21 @@ def test_consulta_nota_por_chave(client, sefin, certificado):
     assert nota.situacao == 'NFS-e cancelada'
 
 
+def test_consulta_nota_com_chave_alfanumerica(client, sefin, certificado):
+    """NT 009 v1.02, item 2.17: o código antes do dígito verificador passa a ter letras."""
+    from nfseai.assinatura import assinar
+    from nfseai.dps import build_dps
+
+    chave = CHAVE[:40] + '00001AB3C' + CHAVE[-1]
+    dps = assinar(build_dps(pedido(), emitente=EMITENTE, serie=1, numero=7, ambiente=2, emitido_em=QUANDO),
+                  certificado)
+    sefin.on('GET', f'/nfse/{chave}', SefinResponse(200, {'nfseXmlGZipB64': gzip_b64(nfse_de(dps, chave=chave))}))
+    sefin.on('GET', f'/nfse/{chave}/eventos/101101/1', SefinResponse(404, {}))
+    nota = client.notas.get(chave)
+    assert nota.chave_acesso == chave
+    assert nota.cancelada is False
+
+
 def test_chave_invalida_e_recusada_sem_consultar(client, sefin):
     with pytest.raises(NfseValidationError):
         client.notas.get('123')
