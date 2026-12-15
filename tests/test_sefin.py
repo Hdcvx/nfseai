@@ -362,6 +362,30 @@ def test_sessao_envia_json_e_devolve_status_e_corpo(tmp_path):
     assert response.data['erros'][0]['codigo'] == 'E0014'
 
 
+def test_chave_com_letras_consulta_no_endpoint_v2_da_producao(certificado, tmp_path):
+    """Na produção a nota 1.02 (chave com letras) só é achada no endpoint v2; chave só com números segue no atual."""
+    import httpx
+
+    from nfseai.sefin import NotasSefin, SefinSession
+
+    urls = []
+
+    def handler(request):
+        urls.append(str(request.url))
+        return httpx.Response(404, json={})
+
+    http = httpx.Client(base_url='https://sefin.nfse.gov.br/SefinNacional', transport=httpx.MockTransport(handler))
+    session = SefinSession(None, 'producao', pasta_privada=tmp_path, http_client=http, min_interval=0)
+    alfa = CHAVE[:40] + '00001AB3C' + CHAVE[-1]
+    notas = NotasSefin(session)
+    for chave in (alfa, CHAVE):
+        with pytest.raises(NfseHttpError):
+            notas.get(chave)
+    assert urls == [f'https://sefin.nfse.gov.br/v2/nfse/{alfa}', f'https://sefin.nfse.gov.br/SefinNacional/nfse/{CHAVE}']
+    restrita = sessao_simulada(handler, tmp_path)
+    assert restrita.base_url_v2 is None  # na produção restrita o endpoint atual já é o da 1.02
+
+
 def test_sessao_transforma_falha_de_rede_em_nfse_http_error(tmp_path):
     import httpx
 

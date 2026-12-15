@@ -38,6 +38,13 @@ AMBIENTES = {
     'producao-restrita': ('https://sefin.producaorestrita.nfse.gov.br/SefinNacional', 2),
     'producao': ('https://sefin.nfse.gov.br/SefinNacional', 1),
 }
+# Leiaute 1.02 (NT 009): na produção, a Sefin roda os dois leiautes em paralelo e a nota 1.02 com letras na chave só
+# é consultada no endpoint v2 (o atual responde E2406, "deve conter 50 números"; conferido em 15/12/2026). Na produção
+# restrita o endpoint atual já é o da 1.02.
+AMBIENTES_V2 = {
+    'producao-restrita': None,
+    'producao': 'https://sefin.nfse.gov.br/v2',
+}
 
 # Nomes dos campos JSON da API (mapeados da documentação de terceiros; conferir no Swagger da Sefin).
 CAMPOS = {
@@ -133,6 +140,7 @@ class SefinSession:
         if ambiente not in AMBIENTES:
             raise ValueError(f'ambiente desconhecido: {ambiente!r} (use {", ".join(AMBIENTES)})')
         self.base_url, self.tipo_ambiente = AMBIENTES[ambiente]
+        self.base_url_v2 = AMBIENTES_V2[ambiente]
         self._min_interval = min_interval
         self._last = 0.0
         self._httpx = httpx
@@ -226,13 +234,23 @@ def ler_nfse(xml, *, cancelada=False):
 
 
 # --------------------------------------------------------------------------- partes
+def rota_da_chave(session, chave_acesso, caminho):
+    """Caminho da consulta pela chave. Chave com letras é de nota 1.02 (NT 009, item 2.17): na produção vai para o
+    endpoint v2 (URL absoluta); sem letras, ou sem endpoint v2 no ambiente, segue no endpoint da sessão."""
+    v2 = getattr(session, 'base_url_v2', None)
+    if v2 and any(c.isalpha() for c in chave_acesso or ''):
+        return f'{v2}{caminho}'
+    return caminho
+
+
 class NotasSefin:
     def __init__(self, session):
         self._session = session
 
     def cancelada(self, chave_acesso):
         # Rota conferida no Swagger: /nfse/{chave}/eventos/{tipoEvento}/{numSeqEvento}; o cancelamento é o 1º.
-        response = self._session.get(f'/nfse/{chave_acesso}/eventos/{EVENTO_CANCELAMENTO}/1')
+        response = self._session.get(
+            rota_da_chave(self._session, chave_acesso, f'/nfse/{chave_acesso}/eventos/{EVENTO_CANCELAMENTO}/1'))
         if response.status_code == 404:
             return False
         if response.status_code == 200:
@@ -247,7 +265,7 @@ class NotasSefin:
         if not CHAVE_RE.fullmatch(chave_acesso or ''):
             raise NfseValidationError('chave de acesso deve ter 50 posições (números e letras maiúsculas)',
                                       ['chave inválida'])
-        response = self._session.get(f'/nfse/{chave_acesso}')
+        response = self._session.get(rota_da_chave(self._session, chave_acesso, f'/nfse/{chave_acesso}'))
         if response.status_code != 200 or not response.data.get(CAMPOS['nfse']):
             raise NfseHttpError(
                 f'a Sefin não devolveu a nota {chave_acesso} (HTTP {response.status_code}): '

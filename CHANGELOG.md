@@ -21,7 +21,9 @@ Todas as versões publicadas do nfseai. O formato segue o [versionamento semânt
 - Chave de acesso com letras (NT 009 v1.02, item 2.17, em produção desde 08/12/2026): as 9 posições antes do dígito
   verificador passam a ser a série da DPS mais 4 caracteres que podem ter letras. A consulta por chave (`nota`,
   `xml`, cancelamento) e a leitura das páginas do portal aceitam o formato novo; antes, uma chave com letras era
-  recusada como inválida antes de consultar.
+  recusada como inválida antes de consultar. Na produção, a consulta de nota com letras na chave vai ao endpoint v2
+  da Sefin (`https://sefin.nfse.gov.br/v2`), porque o endpoint atual responde E2406. O cancelamento de nota 1.02
+  ainda não foi adaptado.
 - O caminho B (portal) não mudou. `status` e `empresas` passam a informar o `caminho` de cada empresa.
 
 ## 0.1.1 (2026-11-10)
